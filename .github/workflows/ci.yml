@@ -1,0 +1,84 @@
+
+name: Python and C++ checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Build and verify
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: gui/requirements.txt
+
+      - name: Install dependencies
+        run: python -m pip install -r gui/requirements.txt
+
+      - name: Check Python syntax
+        run: python -m compileall -q gui
+
+      - name: Check imports
+        working-directory: gui
+        run: python -c "import flet; from PIL import Image; import main; from services.build_pipeline import create_resourcepack; print('Imports OK')"
+
+      - name: Check required assets
+        run: |
+          python -c "from pathlib import Path; assert Path('assets/icon.ico').is_file(), 'Icon is missing'; assert Path('templates/Custom-Sky/pack.mcmeta').is_file(), 'Template is missing'; print('Assets OK')"
+
+      - name: Configure CMake
+        run: |
+          cmake -S . -B cmake-build-release -A x64 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded "-DCMAKE_CXX_FLAGS=/utf-8 /EHsc"
+
+      - name: Build C++ core
+        run: cmake --build cmake-build-release --config Release
+
+      - name: Test resource pack generation
+        working-directory: gui
+        shell: python
+        run: |
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from PIL import Image
+          from services.build_pipeline import create_resourcepack
+
+          with TemporaryDirectory() as temp_dir:
+              panorama = Path(temp_dir) / "panorama.png"
+
+              Image.new(
+                  "RGB",
+                  (4096, 2048),
+                  (90, 150, 210)
+              ).save(panorama)
+
+              pack = create_resourcepack(panorama)
+
+              assert (pack / "pack.mcmeta").is_file()
+
+              sky = (
+                  pack / "assets" / "minecraft" /
+                  "optifine" / "sky" / "world0" /
+                  "sky0.png"
+              )
+
+              assert sky.is_file(), "Sky texture is missing"
+
+              with Image.open(sky) as image:
+                  assert image.size == (3072, 2048)
+
+              print("Resource pack generation OK")
