@@ -14,7 +14,7 @@ int main(int argc, char* argv[]) {
         Image panorama;
         panorama.load(argv[1]);
 
-        std::filesystem::path projectRoot = std::filesystem::current_path(); 
+        std::filesystem::path projectRoot = "."; 
         buildResourcePack(panorama, projectRoot);
     }
     catch (const std::exception& e) {

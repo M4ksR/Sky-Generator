@@ -1,3 +1,4 @@
+
 import os
 import shutil
 import subprocess
@@ -6,25 +7,42 @@ import tempfile
 
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-OUTPUT_FOLDER = PROJECT_ROOT / "output"
+
+FROZEN = getattr(sys, "frozen", False)
+
+if FROZEN:
+    PROJECT_ROOT = Path(sys._MEIPASS)
+    APP_ROOT = Path(sys.executable).resolve().parent
+else:
+    PROJECT_ROOT = Path(__file__).resolve().parents[2]
+    APP_ROOT = PROJECT_ROOT
+
+OUTPUT_FOLDER = APP_ROOT / "output"
+
 
 def find_executable():
-    paths = [
-        PROJECT_ROOT / "build" / "Debug" / "Sky-Generator.exe",
-        PROJECT_ROOT / "build" / "Release" / "Sky-Generator.exe",
-        PROJECT_ROOT / "build" / "Sky-Generator.exe",
-        PROJECT_ROOT / "build" / "Debug" / "Sky-Generator",
-        PROJECT_ROOT / "build" / "Release" / "Sky-Generator",
-        PROJECT_ROOT / "build" / "Sky-Generator",
-        PROJECT_ROOT / "cmake-build-debug" / "Sky-Generator.exe"
-    ]
+    if FROZEN:
+        paths = [
+            PROJECT_ROOT / "core" / "Sky-Generator.exe"
+        ]
+    else:
+        paths = [
+            PROJECT_ROOT / "cmake-build-release" / "Release" / "Sky-Generator.exe",
+            PROJECT_ROOT / "build" / "Release" / "Sky-Generator.exe",
+            PROJECT_ROOT / "build" / "Debug" / "Sky-Generator.exe",
+            PROJECT_ROOT / "build" / "Sky-Generator.exe",
+            PROJECT_ROOT / "build" / "Sky-Generator",
+            PROJECT_ROOT / "build" / "Release" / "Sky-Generator",
+            PROJECT_ROOT / "build" / "Debug" / "Sky-Generator",
+            PROJECT_ROOT / "cmake-build-debug" / "Sky-Generator.exe"
+        ]
 
     for path in paths:
         if path.is_file():
             return path
 
-    raise FileNotFoundError("Не найден Sky-Generator.exe. Сначала соберите C++ проект через CMake")
+    raise FileNotFoundError("Не найден Sky-Generator.exe")
+
 
 def decode_output(data):
     if not data:
@@ -36,32 +54,74 @@ def decode_output(data):
         encoding = "mbcs" if sys.platform == "win32" else "utf-8"
         return data.decode(encoding, errors="replace").strip()
 
+
 def create_resourcepack(image_path):
     exe_path = find_executable()
     image_path = Path(image_path)
 
     if not image_path.is_file():
-        raise FileNotFoundError("Выбранное изображение больше не существует")
-
-    with tempfile.TemporaryDirectory(prefix="sky_input_", dir=PROJECT_ROOT) as temp_dir:
-        temp_path = Path(temp_dir) / ("panorama" + image_path.suffix.lower())
-        shutil.copyfile(image_path, temp_path)
-
-        relative_path = temp_path.relative_to(PROJECT_ROOT)
-        result = subprocess.run(
-            [str(exe_path), str(relative_path)],
-            cwd=PROJECT_ROOT,
-            capture_output=True
+        raise FileNotFoundError(
+            "Выбранное изображение больше не существует"
         )
 
-    if result.returncode != 0:
-        message = decode_output(result.stderr) or decode_output(result.stdout)
-        raise RuntimeError(message or f"Генератор завершился с кодом {result.returncode}")
+    final_path = OUTPUT_FOLDER / "Custom-Sky"
 
-    if not (OUTPUT_FOLDER / "Custom-Sky" / "pack.mcmeta").is_file():
-        raise RuntimeError("Генератор завершился, но готовый ресурспак не найден")
+    if final_path.exists():
+        raise RuntimeError(
+            "Ресурспак с таким именем уже создан"
+        )
 
-    return OUTPUT_FOLDER / "Custom-Sky"
+    OUTPUT_FOLDER.mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory(
+        prefix="sky_input_",
+        dir=APP_ROOT
+    ) as temp_dir:
+
+        work_dir = Path(temp_dir)
+
+        shutil.copytree(
+            PROJECT_ROOT / "templates",
+            work_dir / "templates"
+        )
+
+        temp_path = work_dir / (
+            "panorama" + image_path.suffix.lower()
+        )
+
+        shutil.copyfile(image_path, temp_path)
+
+        result = subprocess.run(
+            [str(exe_path), temp_path.name],
+            cwd=work_dir,
+            capture_output=True,
+            creationflags=(
+                subprocess.CREATE_NO_WINDOW
+                if sys.platform == "win32"
+                else 0
+            )
+        )
+
+        if result.returncode != 0:
+            message = (
+                decode_output(result.stderr)
+                or decode_output(result.stdout)
+            )
+
+            raise RuntimeError(
+                message or
+                f"Генератор завершился с кодом {result.returncode}"
+            )
+
+        generated_pack = work_dir / "output" / "Custom-Sky"
+
+        if not (generated_pack / "pack.mcmeta").is_file():
+            raise RuntimeError("Готовый ресурспак не найден")
+
+        generated_pack.rename(final_path)
+
+    return final_path
+
 
 def open_output_folder():
     if not OUTPUT_FOLDER.is_dir():
