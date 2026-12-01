@@ -51,6 +51,8 @@ jobs:
       - name: Test resource pack generation
         working-directory: gui
         shell: python
+        env:
+          PYTHONPATH: ${{ github.workspace }}/gui
         run: |
           from pathlib import Path
           from tempfile import TemporaryDirectory
